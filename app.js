@@ -86,6 +86,7 @@ const ICON = {
   cards: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="14" height="15" rx="3"/><path d="M7 3h11a3 3 0 0 1 3 3v11"/></svg>',
   quiz: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17.3" r=".6" fill="currentColor"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  pair: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/></svg>',
   redo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
 };
 
@@ -126,6 +127,7 @@ function home() {
       <button class="big" data-act="quiz"><div class="ic soft">${ICON.quiz}</div><div><b>퀴즈 ${N}문제</b><span>4개 중에 골라요 · ${LEVELS[S.level].label}</span></div></button>
       <button class="big" data-act="browse"><div class="ic soft">${ICON.search}</div><div><b>찾아보기</b><span>이름·섹터로 검색</span></div></button>
     </div>
+    <button class="big" data-act="pairs"><div class="ic soft">${ICON.pair}</div><div><b>헷갈리는 쌍 풀기</b><span>비슷한 두 회사 중 하나 고르기${Object.keys(S.pairWrong || {}).filter(k => k.startsWith(S.idx + '|')).length ? ' · 내가 틀린 쌍 ' + Object.keys(S.pairWrong).filter(k => k.startsWith(S.idx + '|')).length + '개' : ''}</span></div></button>
     ${wrongs ? `<button class="big" data-act="review"><div class="ic soft">${ICON.redo}</div><div><b>틀린 것만 다시 보기</b><span>최근 퀴즈에서 틀린 ${wrongs}개 기업</span></div></button>` : ''}
     <div class="tip"><b>처음이라면?</b> <b>섹터</b>는 회사가 속한 산업 분야예요(반도체, 금융 같은 것). 카드 앞면에서 이름을 보고 “무슨 일을 하는 회사지?” 먼저 떠올린 다음 뒤집어 보세요.</div>
     <div class="foot">자료 기준: 코스피200·코스닥150 2026년 6월 정기변경, 나스닥100 2026년 6월, S&amp;P500 2026년 7월<br>
@@ -225,7 +227,7 @@ const tokens = c => {
 };
 function similarity(a, b) {
   let s = 0;
-  if (a.sectors.some(x => b.sectors.includes(x))) s += 6;
+  if (a.sectors.some(x => b.sectors.includes(x) && !x.startsWith('기타'))) s += 6;
   else if (a.sectors.some(x => b.sectors.some(y => isRelated(x, y)))) s += 2.5;
   const ta = tokens(a); let k = 0;
   tokens(b).forEach(w => { if (ta.has(w)) k++; });
@@ -320,7 +322,12 @@ function quizPick(i) {
   sess.picked = i;
   S.wrong = S.wrong || {};
   if (i === q.ans) { sess.score++; S.known[q.c.id] = 1; delete S.wrong[q.c.id]; }
-  else { delete S.known[q.c.id]; S.wrong[q.c.id] = q.c.idx; sess.wrong.push(q.c); }
+  else {
+    delete S.known[q.c.id]; S.wrong[q.c.id] = q.c.idx; sess.wrong.push(q.c);
+    // 어려운 문제에서 고른 오답 회사와의 쌍을 '헷갈리는 쌍'에 자동 저장
+    const wrongPick = q.items && q.items[i];
+    if (wrongPick && wrongPick.id !== q.c.id) { S.pairWrong = S.pairWrong || {}; const key = q.c.idx + '|' + [q.c.id, wrongPick.id].sort().join('|'); S.pairWrong[key] = { a: q.c.id, b: wrongPick.id, idx: q.c.idx }; }
+  }
   bump(); save();
   quizView();
 }
@@ -345,6 +352,141 @@ function quizDone() {
     ${sess.wrong.length ? `<button class="btn pri full" data-act="wrongcards">틀린 ${sess.wrong.length}개 카드로 복습</button>` : ''}
     <button class="btn ${sess.wrong.length ? '' : 'pri'} full" data-act="quiz">새 문제 풀기</button>
     ${sess.wrong.length ? `<h2 class="sec">틀린 기업</h2>${sess.wrong.map(c => miniCard(c)).join('')}` : ''}`;
+}
+
+/* ---------- 헷갈리는 쌍 ---------- */
+const CURATED = [
+  ['삼성전자','SK하이닉스'],['LG에너지솔루션','삼성SDI'],['삼성바이오로직스','셀트리온'],['현대차','기아'],['KB금융','신한지주'],['하나금융지주','우리금융지주'],
+  ['한화에어로스페이스','LIG넥스원'],['한화에어로스페이스','현대로템'],['한화오션','HD현대중공업'],['삼성중공업','한화오션'],['HD한국조선해양','HD현대'],['NAVER','카카오'],['엔씨소프트','넷마블'],['크래프톤','시프트업'],
+  ['삼성화재','DB손해보험'],['삼성생명','한화생명'],['현대모비스','HL만도'],['한온시스템','한국타이어앤테크놀로지'],['LG화학','SK이노베이션'],['포스코퓨처엠','엘앤에프'],
+  ['삼성물산','SK'],['LG','SK'],['아모레퍼시픽','LG생활건강'],['코스맥스','한국콜마'],['농심','삼양식품'],['이마트','롯데쇼핑'],['GS리테일','BGF리테일'],['강원랜드','파라다이스'],['제일기획','이노션'],
+  ['SK텔레콤','KT'],['KT','LG유플러스'],['HD현대일렉트릭','효성중공업'],['LS ELECTRIC','산일전기'],['대한전선','LS'],['대한항공','HMM'],['한미반도체','SK하이닉스'],['삼성전기','LG이노텍'],['HD현대마린솔루션','HD현대마린엔진'],
+  ['두산','두산에너빌리티'],['CJ','CJ제일당'],['한국전력','한국가스공사'],['카카오뱅크','카카오페이'],['고려아연','영풍'],['현대글로비스','CJ대한통운'],['롯데웰푸드','오리온'],['한화솔루션','OCI'],
+  ['알테오젠','펩트론'],['에코프로','에코프로비엠'],['JYP Ent.','에스엠'],['에스엠','와이지엔터테인먼트'],['원익IPS','주성엔지니어링'],['리노공업','ISC'],['동진쎄미켐','솔브레인'],['티씨케이','원익QnC'],
+  ['하나머티리얼즈','월덱스'],['엔켐','천보'],['씨아이에스','피엔티'],['레인보우로보틱스','로보티즈'],['휴젤','클래시스'],['실리콘투','코스메카코리아'],['위메이드','컴투스'],['카카오게임즈','데브시스터즈'],
+  ['펄어비스','네오위즈'],['루닛','뷰노'],['HLB','HLB생명과학'],['셀트리온제약','삼천당제약'],['보로노이','오스코텍'],['파크시스템스','고영'],['피에스케이','피에스케이홀딩스'],['유진테크','원익IPS'],
+  ['엔비디아','AMD'],['엔비디아','브로드컴'],['비자','마스터카드'],['코카콜라','펩시코'],['시놉시스','케이던스 디자인'],['씨게이트','웨스턴 디지털'],['웨스턴디지털','샌디스크'],['마이크론','샌디스크'],
+  ['어플라이드 머티어리얼즈','램리서치'],['램리서치','KLA'],['퀘컴','브로드컴'],['아날로그 디바이시스','텍사스 인스트루먼트'],['인텔','AMD'],['ASML','어플라이드 머티어리얼즈'],
+  ['JP모건 체이스','뱅크오브아메리카'],['골드만삭스','모건스탠리'],['월마트','코스트코'],['엑슨모빌','셰브론'],['팔로알토 네트웍스','크라우드스트라이크'],['크라우드스트라이크','포티넷'],
+  ['넷플릭스','월트디즈니'],['알파벳(구글)','메타 플랫폼스'],['마이크로소프트','오라클'],['AT&T','버라이즈'],['T-모바일 US','버라이즈'],['암젠','길리어드 사이언스'],['화이자','머크'],['애브비','존슨앤드존슨'],
+  ['유니언 퍼시픽','CSX'],['부킹홀딩스','에어비앤비'],['우버','도어대시'],['어도비','오토데스크'],['세일즈포스','워크데이'],['인튜이트','ADP'],['맥도날드','스타벅스'],['팩카','디어(존디어)'],
+  ['블랙록','블랙스톤'],['캐터필러','디어(존디어)'],['허니웰','허니웰 에어로스페이스'],['GE 에어로스페이스','GE 버노바'],['GE 헬스케어','GE 버노바'],['GE 에어로스페이스','GE 헬스케어'],['인튜이티브 서지컷','덱스컴'],['아마존','쇼피파이'],['컴캐스트','월트디즈니'],
+  ['일라이릴리','암젠'],['테라다인','KLA'],['마벨 테크놀로지','브로드컴'],['로켓랩','스페이스X'],['네비우스 그룹','코어위브'],['팔란티어','데이터독'],['넥스트에라 에너지','엑셀 에너지'],['엑셀론','아메리칸 일렉트릭 파워'],
+  ['로우스(Lowe\'s)','로우스(Loews)'],['홈디포','로우스(Lowe\'s)'],
+];
+const FUZZ_NAME = s => s.replace(/\s+/g, '');
+let _pairCache = {};
+function pairsFor(idx) {
+  if (_pairCache[idx]) return _pairCache[idx];
+  const list = byIdx(idx);
+  const byName = {}; list.forEach(c => { byName[FUZZ_NAME(c.name)] = c; });
+  const seen = new Set(), out = [];
+  const add = (a, b, src) => {
+    if (!a || !b || a.id === b.id || a.biz === b.biz) return;
+    const key = idx + '|' + [a.id, b.id].sort().join('|');
+    if (seen.has(key)) return; seen.add(key);
+    out.push({ key, a, b, src });
+  };
+  CURATED.forEach(([x, y]) => add(byName[FUZZ_NAME(x)], byName[FUZZ_NAME(y)], 'cur'));
+  // 자동: 각 회사와 가장 비슷한 회사(확정적 계산)
+  list.forEach(c => {
+    let best = null, bs = 0; const ta = tokens(c);
+    list.forEach(o => {
+      if (o === c) return;
+      let s = 0; if (o.sectors.some(x => c.sectors.includes(x) && !x.startsWith('기타'))) s += 6;
+      let k = 0; tokens(o).forEach(w => { if (ta.has(w)) k++; });
+      s += Math.min(k, 4) * 1.5; s -= Math.abs(o.rank - c.rank) / 400;
+      if (s > bs) { bs = s; best = o; }
+    });
+    if (bs >= 8) add(c, best, 'auto');
+  });
+  return (_pairCache[idx] = out);
+}
+const mask = (t, ...cs) => { let r = t; cs.forEach(c => { [c.name, c.ticker].filter(x => x && x.length > 1).forEach(n => { r = r.split(n).join('○○'); }); }); return r; };
+function startPairs(only) {
+  let chosen;
+  if (only) chosen = only;
+  else {
+    const p = new Set(pool().map(c => c.id));
+    const all = pairsFor(S.idx).filter(x => p.has(x.a.id) || p.has(x.b.id));
+    const wrongKeys = S.pairWrong || {};
+    const w = shuffle(all.filter(x => wrongKeys[x.key])).slice(0, 5);
+    const used = new Set(w.map(x => x.key));
+    const cur = shuffle(all.filter(x => x.src === 'cur' && !used.has(x.key)));
+    const auto = shuffle(all.filter(x => x.src === 'auto' && !used.has(x.key)));
+    chosen = shuffle(w.concat(cur.slice(0, N - w.length)).concat(auto)).slice(0, N);
+    if (chosen.length < N) chosen = chosen.concat(shuffle(pairsFor(S.idx).filter(x => !chosen.includes(x))).slice(0, N - chosen.length));
+  }
+  if (!chosen.length) { alert('이 지수에는 헷갈리는 쌍이 아직 없어요. 다른 지수를 골라 보세요.'); return; }
+  sess = { type: 'pair', i: 0, picked: null, score: 0, wrong: [], qs: chosen.map(pr => {
+    const mode = Math.random() < 0.5 ? 'who' : 'desc';
+    const target = Math.random() < 0.5 ? pr.a : pr.b, other = target === pr.a ? pr.b : pr.a;
+    const opts = shuffle([target, other]);
+    return { pr, mode, target, other, opts, ans: opts.indexOf(target) };
+  }) };
+  pairView();
+}
+function pairView() {
+  view = 'pair';
+  const q = sess.qs[sess.i], total = sess.qs.length, done = sess.picked !== null;
+  theme(S.idx);
+  const { target, other } = q;
+  let head, opts;
+  if (q.mode === 'who') {
+    head = `<span class="qtype">헷갈리는 쌍</span>
+      <div class="qbiz">${esc(mask(target.biz, target, other))}</div>
+      <div class="qtext">${esc(mask(target.memo, target, other))}</div>
+      <div class="qtext" style="margin-top:10px;font-size:14px">이 설명은 둘 중 어느 회사?</div>`;
+    opts = q.opts.map(o => ({ t: o.name, s: o.ticker }));
+  } else {
+    head = `<span class="qtype">헷갈리는 쌍</span>
+      <div class="cname">${esc(target.name)}</div>${tick(target)}
+      <div class="qtext">이 회사의 설명은 둘 중 어느 쪽?</div>`;
+    opts = q.opts.map(o => ({ t: mask(o.biz, target, other), s: mask(o.memo, target, other) }));
+  }
+  const optHtml = opts.map((o, i) => {
+    let cls = '';
+    if (done) cls = i === q.ans ? 'ok' : (i === sess.picked ? 'no' : 'dim');
+    return `<button class="opt ${cls}" data-act="ppick" data-v="${i}" ${done ? 'disabled' : ''}><span class="n">${i + 1}</span><span>${esc(o.t)}${o.s ? `<small>${esc(o.s)}</small>` : ''}</span></button>`;
+  }).join('');
+  let fb = '';
+  if (done) {
+    const ok = sess.picked === q.ans;
+    const card = (c, good) => `<div class="mini ${good ? 'good' : ''}" style="margin-top:8px"><div><b>${esc(c.name)}</b>${tick(c)}</div><div class="chips">${secChips(c)}</div><p>${esc(c.biz)}</p><p class="m">${esc(c.memo)}</p></div>`;
+    fb = `<div class="fb"><div class="fb-h ${ok ? 'ok' : 'no'}">${ok ? '정답이에요!' : '헷갈리셨죠? 둘의 차이를 기억해요'}</div>${card(target, true)}${card(other, false)}</div>
+      <button class="btn pri full" data-act="pnext">${sess.i + 1 < total ? '다음 문제' : '결과 보기'}</button>`;
+  }
+  $app.innerHTML = `
+    <div class="top"><button class="back" data-act="home">‹ 처음으로</button><div class="pill">맞힌 개수 <b>${sess.score}</b></div></div>
+    <div class="prog"><div class="bar"><i style="width:${(sess.i + (done ? 1 : 0)) / total * 100}%"></i></div><span>${sess.i + 1} / ${total}</span></div>
+    <div class="qcard">${head}</div>
+    <div class="opts">${optHtml}</div>
+    ${fb}`;
+  if (done) { const n = $app.querySelector('[data-act="pnext"]'); if (n) n.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+}
+function pairPick(i) {
+  if (sess.picked !== null) return;
+  const q = sess.qs[sess.i];
+  sess.picked = i; S.pairWrong = S.pairWrong || {};
+  if (i === q.ans) { sess.score++; delete S.pairWrong[q.pr.key]; }
+  else { S.pairWrong[q.pr.key] = { a: q.pr.a.id, b: q.pr.b.id, idx: q.pr.a.idx }; sess.wrong.push(q.pr); }
+  bump(); save(); pairView();
+}
+function pairNext() {
+  sess.i++; sess.picked = null;
+  if (sess.i >= sess.qs.length) pairDone(); else pairView();
+}
+function pairDone() {
+  view = 'done'; theme(S.idx);
+  const total = sess.qs.length, sc = sess.score, pct = Math.round(sc / total * 100);
+  const msg = pct === 100 ? ['둘 다 완벽하게 구분했어요!', '비슷한 회사도 이제 헷갈리지 않겠네요'] : pct >= 60 ? ['좋아요!', '틀린 쌍만 다시 하면 금방 구분돼요'] : ['여기가 진짜 헷갈리는 부분이에요', '같은 쌍은 내일도 다시 나와요'];
+  const rows = sess.wrong.map(pr => `<div class="mini"><b>${esc(pr.a.name)}</b> <span class="ticker">vs</span> <b>${esc(pr.b.name)}</b><p><b style="font-size:13.5px">${esc(pr.a.name)}</b> ${esc(pr.a.biz)}</p><p><b style="font-size:13.5px">${esc(pr.b.name)}</b> ${esc(pr.b.biz)}</p></div>`).join('');
+  $app.innerHTML = `
+    <div class="top"><button class="back" data-act="home">‹ 처음으로</button></div>
+    <div class="result"><div class="score" style="--p:${pct}"><div>${sc}<small>/${total}</small></div></div><h3>${msg[0]}</h3><p>${msg[1]}</p></div>
+    ${sess.wrong.length ? `<button class="btn pri full" data-act="pwrong">틀린 ${sess.wrong.length}쌍 다시 풀기</button>` : ''}
+    <button class="btn ${sess.wrong.length ? '' : 'pri'} full" data-act="pairs">새 문제 풀기</button>
+    ${sess.wrong.length ? `<h2 class="sec">틀린 쌍</h2>${rows}` : ''}`;
 }
 
 /* ---------- 찾아보기 ---------- */
@@ -390,6 +532,10 @@ $app.addEventListener('click', e => {
     case 'range': S.range = v; save(); home(); break;
     case 'level': S.level = v; save(); home(); break;
     case 'qlevel': S.level = v; save(); startQuiz(); break;
+    case 'pairs': startPairs(); break;
+    case 'pwrong': startPairs(sess.wrong.slice()); break;
+    case 'ppick': pairPick(+v); break;
+    case 'pnext': pairNext(); break;
     case 'cards': startCards(); break;
     case 'quiz': startQuiz(); break;
     case 'browse': browse(); break;
@@ -418,6 +564,9 @@ document.addEventListener('keydown', e => {
     if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); $app.querySelector('[data-act="flip"]').click(); }
     if (e.key === 'ArrowRight') cardNext(true);
     if (e.key === 'ArrowLeft') cardNext(false);
+  } else if (view === 'pair') {
+    if (sess.picked === null && /^[1-2]$/.test(e.key)) pairPick(+e.key - 1);
+    else if (sess.picked !== null && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pairNext(); }
   } else if (view === 'quiz') {
     if (sess.picked === null && /^[1-4]$/.test(e.key)) quizPick(+e.key - 1);
     else if (sess.picked !== null && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); quizNext(); }
