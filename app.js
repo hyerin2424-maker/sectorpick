@@ -41,7 +41,7 @@ ORDER.forEach(k => {
 
 /* ---------- 저장 ---------- */
 const KEY = 'stocksnack-v1';
-let S = { known: {}, idx: 'kospi', range: '30', days: {} };
+let S = { known: {}, idx: 'kospi', range: '30', days: {}, level: 'normal' };
 try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const dkey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -116,12 +116,14 @@ function home() {
     <div class="tiles">${tiles}</div>
     <h2 class="sec">범위 <small>큰 회사부터 차근차근</small></h2>
     <div class="seg">${RANGES.map(([v, l]) => `<button class="${S.range === v ? 'on' : ''}" data-act="range" data-v="${v}">${l}</button>`).join('')}</div>
+    <h2 class="sec">퀴즈 난이도 <small>${LEVELS[S.level].desc}</small></h2>
+    <div class="seg lv">${Object.keys(LEVELS).map(k => `<button class="${S.level === k ? 'on' : ''} lv-${k}" data-act="level" data-v="${k}">${LEVELS[k].label}</button>`).join('')}</div>
     <button class="big main" data-act="cards">
       <div class="ic">${ICON.cards}</div>
       <div><b>카드로 외우기</b><span>${IDX[S.idx].label} ${S.range === 'all' ? '전체' : '상위 ' + S.range}에서 ${N}장 · 외운 것 ${pk}/${p.length}</span></div>
     </button>
     <div class="row2">
-      <button class="big" data-act="quiz"><div class="ic soft">${ICON.quiz}</div><div><b>퀴즈 ${N}문제</b><span>4개 중에 골라요</span></div></button>
+      <button class="big" data-act="quiz"><div class="ic soft">${ICON.quiz}</div><div><b>퀴즈 ${N}문제</b><span>4개 중에 골라요 · ${LEVELS[S.level].label}</span></div></button>
       <button class="big" data-act="browse"><div class="ic soft">${ICON.search}</div><div><b>찾아보기</b><span>이름·섹터로 검색</span></div></button>
     </div>
     ${wrongs ? `<button class="big" data-act="review"><div class="ic soft">${ICON.redo}</div><div><b>틀린 것만 다시 보기</b><span>최근 퀴즈에서 틀린 ${wrongs}개 기업</span></div></button>` : ''}
@@ -196,19 +198,65 @@ function cardsDone() {
 }
 
 /* ---------- 퀴즈 ---------- */
-function others(c) {
-  const sameIdx = byIdx(c.idx);
-  return sameIdx.filter(o => o.id !== c.id && o.biz !== c.biz && !o.sectors.some(s => c.sectors.includes(s)));
+/* ---------- 난이도 ---------- */
+const LEVELS = {
+  easy:   { label: '쉬움',   desc: '보기가 전혀 다른 분야 회사라서 구분하기 쉬워요' },
+  normal: { label: '보통',   desc: '비슷한 분야 보기가 1개 섞여 있어요' },
+  hard:   { label: '어려움', desc: '보기가 모두 비슷한 분야라서 정말 헷갈려요' },
+};
+if (!LEVELS[S.level]) S.level = 'normal';
+// 서로 헷갈리기 쉬운 섹터 묶음 (어려움/보통에서 보기로 같이 나옴)
+const RELATED = [
+  ['반도체', '반도체/IT 하드웨어', 'AI인프라/데이터센터', 'IT/소프트웨어', '소프트웨어/클라우드', '소프트웨어/인터넷', '사이버보안', '빅테크/플랫폼', '기계/부품/소재'],
+  ['2차전지', '화학/정유/소재', '소재/화학', '자동차', '철강/비철', '기계/부품/소재'],
+  ['제약/바이오', '의료기기/미용', '헬스케어/의료기기', '화장품', '화장품/미용'],
+  ['조선', '방산/우주', '방산/우주항공', '전력기기/기계', '산업재/기계', '건설/운송', '로봇', '기계/부품/소재'],
+  ['금융', '지주사', '금융/핀테크'],
+  ['인터넷/게임', '게임', '엔터/미디어', '미디어/게임', '미디어/통신', '엔터/레저'],
+  ['유통/소비재', '음식료', '필수소비재', '임의소비재/유통', '소비재/유통', '화장품/미용', '화장품'],
+  ['통신/유틸리티', '에너지/유틸리티', '유틸리티', '에너지', '전력기기/기계'],
+];
+const isRelated = (a, b) => RELATED.some(g => g.includes(a) && g.includes(b));
+const STOP = new Set(['제조', '개발', '판매', '생산', '서비스', '시스템', '기업', '세계', '국내', '1위', '등', '및', '운영', '공급', '관련', '대표', '계열', '회사', '글로벌', '미국', '수혜', '최대']);
+const tokens = c => {
+  if (c._tok) return c._tok;
+  c._tok = new Set((c.biz + ' ' + c.memo).split(/[\s·,()\/\-+&'"’“”]+/).map(w => w.trim()).filter(w => w.length >= 2 && !STOP.has(w)));
+  return c._tok;
+};
+function similarity(a, b) {
+  let s = 0;
+  if (a.sectors.some(x => b.sectors.includes(x))) s += 6;
+  else if (a.sectors.some(x => b.sectors.some(y => isRelated(x, y)))) s += 2.5;
+  const ta = tokens(a); let k = 0;
+  tokens(b).forEach(w => { if (ta.has(w)) k++; });
+  return s + Math.min(k, 4) * 1.5 + Math.random() * 1.2;
+}
+// 오답 보기 3개 고르기: 난이도에 따라 '얼마나 비슷한 회사'를 넣을지 달라져요
+function distractors(c, level) {
+  const cand = byIdx(c.idx).filter(o => o.id !== c.id && o.biz !== c.biz && o.name !== c.name);
+  const far = cand.filter(o => !o.sectors.some(x => c.sectors.some(y => x === y || isRelated(x, y))));
+  const near = cand.map(o => [similarity(c, o), o]).sort((a, b) => b[0] - a[0]).slice(0, 10).map(x => x[1]);
+  const take = (list, n, used) => shuffle(list.filter(o => !used.includes(o))).slice(0, n);
+  let out = [];
+  if (level === 'hard') out = take(near.slice(0, 8), 3, out);
+  else if (level === 'normal') { out = take(near.slice(0, 6), 1, out); }
+  out = out.concat(take(far.length >= 3 ? far : cand, 3 - out.length, out));
+  if (out.length < 3) out = out.concat(take(cand, 3 - out.length, out));
+  return out;
 }
 function makeQ(c) {
   const type = pick(['sector', 'biz', 'who']);
   if (type === 'sector') {
     const ans = pick(c.sectors.filter(s => !s.startsWith('기타')).length ? c.sectors.filter(s => !s.startsWith('기타')) : c.sectors);
-    const wrong = shuffle(SECTORS[c.idx].filter(s => !c.sectors.includes(s) && !s.startsWith('기타'))).slice(0, 3);
+    const cands = SECTORS[c.idx].filter(s => !c.sectors.includes(s) && !s.startsWith('기타'));
+    const rel = shuffle(cands.filter(s => isRelated(ans, s))), nonRel = shuffle(cands.filter(s => !isRelated(ans, s)));
+    const lv = sess && sess.level || S.level;
+    const nRel = lv === 'hard' ? 3 : lv === 'normal' ? 1 : 0;
+    const wrong = rel.slice(0, nRel).concat(nonRel).concat(rel.slice(nRel)).slice(0, 3);
     const opts = shuffle([ans, ...wrong]);
     return { c, type, opts: opts.map(o => ({ t: o })), ans: opts.indexOf(ans) };
   }
-  const ds = shuffle(others(c)).slice(0, 3);
+  const ds = distractors(c, (sess && sess.level) || S.level);
   const all = shuffle([c, ...ds]);
   return {
     c, type, ans: all.indexOf(c),
@@ -226,7 +274,8 @@ function startQuiz(list) {
     if (a.length + b.length < N) a = unk.slice(0, N - b.length);
     qs = shuffle(a.concat(b)).slice(0, N);
   }
-  sess = { type: 'quiz', qs: qs.map(makeQ), i: 0, picked: null, score: 0, wrong: [] };
+  sess = { type: 'quiz', level: S.level, qs: [], i: 0, picked: null, score: 0, wrong: [] };
+  sess.qs = qs.map(makeQ);
   quizView();
 }
 const QLABEL = { sector: '섹터 맞히기', biz: '하는 일 맞히기', who: '회사 맞히기' };
@@ -236,11 +285,11 @@ function quizView() {
   theme(c.idx);
   let head;
   if (q.type === 'who') {
-    head = `<span class="qtype">${QLABEL[q.type]}</span>
+    head = `<span class="qtype">${QLABEL[q.type]}</span> <span class="lvl lvl-${sess.level}">${LEVELS[sess.level].label}</span>
       <div class="qbiz">${esc(c.biz)}</div>
       <div class="qtext">이 일을 하는 ${IDX[c.idx].label} 회사는?</div>`;
   } else {
-    head = `<span class="qtype">${QLABEL[q.type]}</span>
+    head = `<span class="qtype">${QLABEL[q.type]}</span> <span class="lvl lvl-${sess.level}">${LEVELS[sess.level].label}</span>
       <div class="cname">${esc(c.name)}</div>${tick(c)}
       <div class="qtext">${q.type === 'sector' ? '어떤 섹터에 속할까요?' : '무슨 일을 하는 회사일까요?'}</div>`;
   }
@@ -289,8 +338,10 @@ function quizDone() {
     <div class="top"><button class="back" data-act="home">‹ 처음으로</button></div>
     <div class="result">
       <div class="score" style="--p:${pct}"><div>${sc}<small>/${total}</small></div></div>
-      <h3>${msg[0]}</h3><p>${msg[1]}</p>
+      <h3>${msg[0]}</h3><p>${msg[1]}</p><p style="margin-top:6px;font-size:12.5px">이번 난이도: <span class="lvl lvl-${sess.level}">${LEVELS[sess.level].label}</span></p>
     </div>
+    ${pct >= 80 && sess.level !== 'hard' ? `<button class="btn pri full" data-act="qlevel" data-v="${sess.level === 'easy' ? 'normal' : 'hard'}">잘하셨어요! ${LEVELS[sess.level === 'easy' ? 'normal' : 'hard'].label}으로 올려서 도전</button>` : ''}
+    ${pct < 40 && sess.level !== 'easy' ? `<button class="btn full" data-act="qlevel" data-v="${sess.level === 'hard' ? 'normal' : 'easy'}">${LEVELS[sess.level === 'hard' ? 'normal' : 'easy'].label}으로 낮춰서 다시</button>` : ''}
     ${sess.wrong.length ? `<button class="btn pri full" data-act="wrongcards">틀린 ${sess.wrong.length}개 카드로 복습</button>` : ''}
     <button class="btn ${sess.wrong.length ? '' : 'pri'} full" data-act="quiz">새 문제 풀기</button>
     ${sess.wrong.length ? `<h2 class="sec">틀린 기업</h2>${sess.wrong.map(c => miniCard(c)).join('')}` : ''}`;
@@ -337,6 +388,8 @@ $app.addEventListener('click', e => {
     case 'home': home(); break;
     case 'idx': S.idx = v; save(); home(); break;
     case 'range': S.range = v; save(); home(); break;
+    case 'level': S.level = v; save(); home(); break;
+    case 'qlevel': S.level = v; save(); startQuiz(); break;
     case 'cards': startCards(); break;
     case 'quiz': startQuiz(); break;
     case 'browse': browse(); break;

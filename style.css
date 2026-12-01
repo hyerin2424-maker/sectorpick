@@ -106,6 +106,13 @@ h2.sec small{font-weight:500;color:var(--sub);font-size:12.5px;margin-left:6px}
 .btn.full{width:100%;margin-top:10px}
 
 /* 퀴즈 */
+.lvl{display:inline-block;font-size:12px;font-weight:700;padding:5px 10px;border-radius:999px;margin-left:4px}
+.lvl-easy{background:#E3F8EE;color:#0E9F6E}
+.lvl-normal{background:#FFF3D6;color:#B7791F}
+.lvl-hard{background:#FFE3E8;color:#D6335A}
+.seg.lv button.on.lv-easy{background:#14B87A;box-shadow:0 4px 12px rgba(20,184,122,.35)}
+.seg.lv button.on.lv-normal{background:#F5A623;box-shadow:0 4px 12px rgba(245,166,35,.35)}
+.seg.lv button.on.lv-hard{background:#F0506E;box-shadow:0 4px 12px rgba(240,80,110,.35)}
 .qtype{font-size:12px;font-weight:700;color:var(--c);background:var(--soft);padding:5px 10px;border-radius:999px;display:inline-block}
 .qcard{background:#fff;border-radius:26px;padding:22px 20px;box-shadow:var(--shadow);text-align:center}
 .qcard .cname{font-size:30px;margin:14px 0 4px}
